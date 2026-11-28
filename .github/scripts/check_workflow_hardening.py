@@ -80,6 +80,78 @@ def load_local_action(uses: str):
     return None
 
 
+def load_local_workflow(uses: str):
+    """The parsed reusable workflow file of a job-level `uses: ./path`, or None.
+
+    Returns (file_name, workflow) so error messages and exemption keys can name
+    the file the job actually lives in. Only local reusable workflows can be
+    inspected; remote ones (`owner/repo/...@ref`) are opaque to this check, and
+    CLAUDE.md says to review those by hand.
+    """
+    if not uses.startswith("./"):
+        return None
+    if not (uses.endswith(".yml") or uses.endswith(".yaml")):
+        return None
+    path = pathlib.Path(uses)
+    if not path.is_file():
+        return None
+    workflow = load_yaml(path)
+    if not isinstance(workflow, dict):
+        return None
+    return path.name, workflow
+
+
+def job_uses_local_workflow(job: dict) -> str | None:
+    """The `uses:` value when a job calls a local reusable workflow, or None.
+
+    A reusable-workflow job has no `steps` of its own; the Claude-calling jobs
+    live inside the called file.
+    """
+    uses = str(job.get("uses", ""))
+    if uses.startswith("./") and (uses.endswith(".yml") or uses.endswith(".yaml")):
+        return uses
+    return None
+
+
+def composite_action_runs_claude(action: dict) -> bool:
+    """Whether a local composite action runs the Claude Code action, or mentions
+    ANTHROPIC_FEDERATION_RULE_ID in its runs.
+
+    Such an action has no `claude_args` input for callers to set, so
+    `runs_claude_code_action()` misses it and the job would skip every rule.
+    """
+    runs = action.get("runs") or {}
+    if runs.get("using") != "composite":
+        return False
+    for step in runs.get("steps") or []:
+        if isinstance(step, dict) and str(step.get("uses", "")).lower().startswith(
+            CLAUDE_ACTIONS
+        ):
+            return True
+    return contains_marker(runs)
+
+
+def composite_permission_problems(action: dict, exempt: bool) -> list[str]:
+    """Permission-mode problems in a composite action's own Claude steps.
+
+    A composite action can hard-code `claude_args` in action.yml instead of
+    taking it from caller inputs. Check each embedded Claude Code step the same
+    way a workflow step would be checked.
+    """
+    problems = []
+    runs = action.get("runs") or {}
+    for step in runs.get("steps") or []:
+        if not isinstance(step, dict):
+            continue
+        if not str(step.get("uses", "")).lower().startswith(CLAUDE_ACTIONS):
+            continue
+        pseudo_step = {"name": step.get("name", "embedded Claude Code step"), "with": step.get("with") or {}}
+        problem = permission_mode_problem(pseudo_step, exempt, {})
+        if problem:
+            problems.append(f"in the composite action's embedded step: {problem}")
+    return problems
+
+
 def steps_of(job: dict) -> list[dict]:
     return [step for step in job.get("steps") or [] if isinstance(step, dict)]
 
@@ -101,7 +173,9 @@ def job_calls_claude(job: dict) -> bool:
         if runs_claude_code_action(step):
             return True
         action = load_local_action(str(step.get("uses", "")))
-        if action is not None and contains_marker(action):
+        if action is not None and (
+            contains_marker(action) or composite_action_runs_claude(action)
+        ):
             return True
     return False
 
@@ -264,6 +338,13 @@ def check_job(file_name: str, job_id: str, job: dict, workflow_env: dict) -> lis
             f"{where} mentions 'defaultMode': settings must not set a permission mode. {HELP}"
         )
     for index, step in enumerate(steps_of(job), start=1):
+        action = load_local_action(str(step.get("uses", "")))
+        if action is not None and composite_action_runs_claude(action):
+            for problem in composite_permission_problems(action, exempt):
+                step_label = f"step '{step['name']}'" if "name" in step else f"step {index}"
+                errors.append(
+                    f"{where}, {step_label}: {problem}. {HELP}"
+                )
         if not runs_claude_code_action(step):
             continue
         inherited_env = {**workflow_env, **(job.get("env") or {})}
@@ -309,19 +390,48 @@ def check_policy() -> list[str]:
     return errors
 
 
+def check_workflow_file(
+    path: pathlib.Path, errors: list[str], visited: set[str] | None = None
+) -> int:
+    """Check one workflow file, recursing into local reusable workflows.
+
+    Returns the number of Claude-calling jobs checked. A job that calls a local
+    reusable workflow has no steps of its own, so the checks run against the
+    jobs inside the called file, using that file's name for error messages and
+    exemption keys. `visited` guards against reference cycles.
+    """
+    if visited is None:
+        visited = set()
+    if path.name in visited:
+        return 0
+    visited.add(path.name)
+    workflow = load_yaml(path)
+    jobs = workflow.get("jobs") if isinstance(workflow, dict) else None
+    checked = 0
+    for job_id, job in (jobs or {}).items():
+        if not isinstance(job, dict):
+            continue
+        ref = job_uses_local_workflow(job)
+        if ref is not None:
+            loaded = load_local_workflow(ref)
+            if loaded is not None:
+                child_name, child = loaded
+                checked += check_workflow_file(WORKFLOW_DIR / child_name, errors, visited)
+            continue
+        if not job_calls_claude(job):
+            continue
+        checked += 1
+        errors.extend(check_job(path.name, job_id, job, workflow.get("env") or {}))
+    return checked
+
+
 def main() -> int:
     if not WORKFLOW_DIR.is_dir():
         stop(f"{WORKFLOW_DIR} not found. Run this check from the repository root.")
     errors = []
     checked = 0
     for path in sorted([*WORKFLOW_DIR.glob("*.yml"), *WORKFLOW_DIR.glob("*.yaml")]):
-        workflow = load_yaml(path)
-        jobs = workflow.get("jobs") if isinstance(workflow, dict) else None
-        for job_id, job in (jobs or {}).items():
-            if not isinstance(job, dict) or not job_calls_claude(job):
-                continue
-            checked += 1
-            errors.extend(check_job(path.name, job_id, job, workflow.get("env") or {}))
+        checked += check_workflow_file(path, errors)
     if checked:
         errors.extend(check_policy())
     for error in errors:

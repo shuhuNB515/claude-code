@@ -74,6 +74,14 @@ variable "db_instance" {
   description = "RDS instance identifier."
   type        = string
   default     = "claude-gateway-db"
+
+  # This value is also the RDS subnet-group name (main.tf §3). RDS identifier
+  # constraint: 1-63 alphanumeric characters or hyphens, first character a
+  # letter, no two consecutive hyphens, no trailing hyphen.
+  validation {
+    condition     = can(regex("^(?:[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)$", var.db_instance)) && !strcontains(var.db_instance, "--")
+    error_message = "db_instance is the RDS instance identifier (also the subnet-group name): 1-63 alphanumeric characters or hyphens, starting with a letter, with no consecutive or trailing hyphens."
+  }
 }
 
 variable "db_engine_version" {
@@ -145,6 +153,15 @@ variable "service_name" {
   description = "ECS service name (also used for the ALB and target group)."
   type        = string
   default     = "claude-gateway"
+
+  # aws_lb.name and aws_lb_target_group.name carry AWS's stricter constraint:
+  # 1-32 alphanumeric characters or hyphens, no leading/trailing hyphen. Without
+  # this check a violating name surfaces as a cryptic provider error at apply
+  # time instead of a clear one at plan time.
+  validation {
+    condition     = can(regex("^[A-Za-z0-9](?:[A-Za-z0-9-]{0,30}[A-Za-z0-9])?$", var.service_name))
+    error_message = "service_name is also used as the ALB and target group name, which AWS limits to 1-32 alphanumeric characters or hyphens with no leading or trailing hyphen."
+  }
 }
 
 variable "log_group_name" {

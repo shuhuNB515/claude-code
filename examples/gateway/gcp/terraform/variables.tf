@@ -141,6 +141,14 @@ variable "service_name" {
   description = "Cloud Run service name."
   type        = string
   default     = "claude-gateway"
+
+  # Cloud Run service names: 1-63 characters, lowercase letters, numbers and
+  # hyphens, starting with a letter and ending with a letter or number. Catch
+  # violations at plan time instead of as a GCP API error at apply time.
+  validation {
+    condition     = can(regex("^[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?$", var.service_name))
+    error_message = "service_name is the Cloud Run service name: 1-63 lowercase letters, numbers, and hyphens, starting with a letter and not ending with a hyphen."
+  }
 }
 
 variable "min_instances" {

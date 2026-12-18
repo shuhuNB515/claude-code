@@ -44,20 +44,25 @@ fi
 # Fetch valid labels from the repo
 VALID_LABELS=$(gh label list --limit 500 --json name --jq '.[].name')
 
-# Filter to only labels that exist in the repo
+# Filter to only labels that exist in the repo. Each loop is guarded because
+# expanding an empty array under `set -u` is an error on bash 3.2 (macOS's /bin/bash).
 FILTERED_ADD=()
-for label in "${ADD_LABELS[@]}"; do
-  if echo "$VALID_LABELS" | grep -qxF "$label"; then
-    FILTERED_ADD+=("$label")
-  fi
-done
+if [[ ${#ADD_LABELS[@]} -gt 0 ]]; then
+  for label in "${ADD_LABELS[@]}"; do
+    if echo "$VALID_LABELS" | grep -qxF "$label"; then
+      FILTERED_ADD+=("$label")
+    fi
+  done
+fi
 
 FILTERED_REMOVE=()
-for label in "${REMOVE_LABELS[@]}"; do
-  if echo "$VALID_LABELS" | grep -qxF "$label"; then
-    FILTERED_REMOVE+=("$label")
-  fi
-done
+if [[ ${#REMOVE_LABELS[@]} -gt 0 ]]; then
+  for label in "${REMOVE_LABELS[@]}"; do
+    if echo "$VALID_LABELS" | grep -qxF "$label"; then
+      FILTERED_REMOVE+=("$label")
+    fi
+  done
+fi
 
 if [[ ${#FILTERED_ADD[@]} -eq 0 && ${#FILTERED_REMOVE[@]} -eq 0 ]]; then
   exit 0
@@ -66,13 +71,17 @@ fi
 # Build gh command arguments
 GH_ARGS=("issue" "edit" "$ISSUE")
 
-for label in "${FILTERED_ADD[@]}"; do
-  GH_ARGS+=("--add-label" "$label")
-done
+if [[ ${#FILTERED_ADD[@]} -gt 0 ]]; then
+  for label in "${FILTERED_ADD[@]}"; do
+    GH_ARGS+=("--add-label" "$label")
+  done
+fi
 
-for label in "${FILTERED_REMOVE[@]}"; do
-  GH_ARGS+=("--remove-label" "$label")
-done
+if [[ ${#FILTERED_REMOVE[@]} -gt 0 ]]; then
+  for label in "${FILTERED_REMOVE[@]}"; do
+    GH_ARGS+=("--remove-label" "$label")
+  done
+fi
 
 gh "${GH_ARGS[@]}"
 

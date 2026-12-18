@@ -1,0 +1,46 @@
+name: "Script tests"
+
+on:
+  pull_request:
+    paths:
+      - "scripts/**"
+      - ".github/**"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
+
+      - name: Test the shell scripts with a stub gh
+        run: bash scripts/tests/shell_scripts.test.sh
+
+      - name: Test the workflow hardening check
+        run: |
+          if [ -f .github/scripts/test_check_workflow_hardening.py ]; then
+            python3 .github/scripts/test_check_workflow_hardening.py
+          else
+            echo "no tests for check_workflow_hardening.py yet; skipping"
+          fi
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0 (sha-pinned)
+        with:
+          bun-version: latest
+
+      - name: Test the TypeScript scripts
+        run: |
+          shopt -s nullglob
+          tests=(scripts/*.test.ts)
+          if [ ${#tests[@]} -eq 0 ]; then
+            echo "no TypeScript script tests yet; skipping"
+            exit 0
+          fi
+          bun test scripts/

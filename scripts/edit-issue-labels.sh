@@ -79,6 +79,27 @@ gh "${GH_ARGS[@]}"
 if [[ ${#FILTERED_ADD[@]} -gt 0 ]]; then
   echo "Added: ${FILTERED_ADD[*]}"
 fi
+
+# Label events raised with GITHUB_TOKEN do not start issue-lifecycle-comment.yml,
+# so when this script adds a lifecycle label (as the triage workflow does), post
+# the same comment that workflow would post.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+for label in "${FILTERED_ADD[@]}"; do
+  for removed in "${FILTERED_REMOVE[@]}"; do
+    if [[ "$removed" == "$label" ]]; then
+      continue 2
+    fi
+  done
+  # \u0027 is an apostrophe, kept out of this single-quoted program.
+  nudge=$(jq -r --arg label "$label" '
+    .lifecycle[] | select(.label == $label)
+    | "\(.nudge) This issue will be closed automatically if there\u0027s no activity within \(.days) days."
+  ' "$SCRIPT_DIR/issue-lifecycle.json")
+  if [[ -n "$nudge" ]]; then
+    gh issue comment "$ISSUE" --body "$nudge" >/dev/null
+    echo "Commented on lifecycle label: $label"
+  fi
+done
 if [[ ${#FILTERED_REMOVE[@]} -gt 0 ]]; then
   echo "Removed: ${FILTERED_REMOVE[*]}"
 fi

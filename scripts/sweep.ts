@@ -125,18 +125,26 @@ async function closeExpired(owner: string, repo: string) {
       for (const issue of issues) {
         if (issue.pull_request) continue;
         if (issue.locked) continue;
+        // markStale leaves assigned issues alone, so closeExpired must too: an
+        // assignee means someone is working on it.
+        if (issue.assignees?.length > 0) continue;
 
         const thumbsUp = issue.reactions?.["+1"] ?? 0;
         if (thumbsUp >= STALE_UPVOTE_THRESHOLD) continue;
 
         const base = `/repos/${owner}/${repo}/issues/${issue.number}`;
 
-        if (label === "stale" && isStaleExempt(issue)) {
-          if (DRY_RUN) {
-            console.log(`#${issue.number}: would remove stale (exempt label) — ${issue.title}`);
+        // An exempt label keeps the issue open whatever lifecycle label it has.
+        if (isStaleExempt(issue)) {
+          if (label === "stale") {
+            if (DRY_RUN) {
+              console.log(`#${issue.number}: would remove stale (exempt label) — ${issue.title}`);
+            } else {
+              await githubRequest(`${base}/labels/stale`, "DELETE");
+              console.log(`#${issue.number}: removed stale (exempt label)`);
+            }
           } else {
-            await githubRequest(`${base}/labels/stale`, "DELETE");
-            console.log(`#${issue.number}: removed stale (exempt label)`);
+            console.log(`#${issue.number}: skipping (exempt label, ${label}) — ${issue.title}`);
           }
           continue;
         }

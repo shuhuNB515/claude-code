@@ -21,3 +21,6 @@ jobs:
 
       - name: Check security settings of workflows that call Claude
         run: python3 .github/scripts/check_workflow_hardening.py
+
+      - name: Run tests for the workflow hardening check
+        run: python3 .github/scripts/test_check_workflow_hardening.py

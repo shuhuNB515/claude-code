@@ -14,6 +14,7 @@ interface GitHubIssue {
   user: { id: number };
   created_at: string;
   closed_at?: string;
+  pull_request?: unknown;
 }
 
 interface GitHubComment {
@@ -103,15 +104,19 @@ Environment Variables:
   
   while (true) {
     const pageIssues: GitHubIssue[] = await githubRequest(
-      `/repos/${owner}/${repo}/issues?state=all&per_page=${perPage}&page=${page}&sort=created&direction=desc`,
+      `/repos/${owner}/${repo}/issues?state=open&per_page=${perPage}&page=${page}&sort=created&direction=desc`,
       token
     );
     
     if (pageIssues.length === 0) break;
     
-    // Filter to only include issues within the specified range
+    // Filter to open issues within the specified range. The issues endpoint
+    // lists pull requests too, and the dedupe workflow only acts on open issues.
     const filteredIssues = pageIssues.filter(issue => 
-      issue.number >= minIssueNumber && issue.number < maxIssueNumber
+      issue.number >= minIssueNumber &&
+      issue.number < maxIssueNumber &&
+      !issue.pull_request &&
+      issue.state === "open"
     );
     allIssues.push(...filteredIssues);
     

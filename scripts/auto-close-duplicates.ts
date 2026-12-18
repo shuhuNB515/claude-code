@@ -96,6 +96,85 @@ If this is incorrect, please re-open this issue or create a new one.
 
 }
 
+const SEARCH_WINDOW_DAYS = 90;
+const SEARCH_RESULT_CAP = 1000; // GitHub search returns at most 1000 results for one query.
+const SEARCH_MIN_INTERVAL_MS = 2100; // The search API allows 30 requests per minute.
+
+let lastSearchAt = 0;
+
+async function searchRequest<T>(endpoint: string, token: string): Promise<T> {
+  const wait = lastSearchAt + SEARCH_MIN_INTERVAL_MS - Date.now();
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+  lastSearchAt = Date.now();
+  return githubRequest<T>(endpoint, token);
+}
+
+function dayString(day: number): string {
+  return new Date(day * 86400000).toISOString().slice(0, 10);
+}
+
+export function searchWindows(firstDay: number, lastDay: number, size: number): [number, number][] {
+  const windows: [number, number][] = [];
+  for (let start = firstDay; start <= lastDay; start += size) {
+    windows.push([start, Math.min(start + size - 1, lastDay)]);
+  }
+  return windows;
+}
+
+async function searchIssuesInWindow(
+  owner: string,
+  repo: string,
+  fromDay: number,
+  toDay: number,
+  token: string,
+  found: Map<number, GitHubIssue>
+): Promise<void> {
+  const query =
+    `repo:${owner}/${repo} is:issue is:open in:comments "possible duplicate" ` +
+    `created:${dayString(fromDay)}..${dayString(toDay)}`;
+  const first = await searchRequest<{ total_count: number; items: GitHubIssue[] }>(
+    `/search/issues?q=${encodeURIComponent(query)}&per_page=100&page=1`,
+    token
+  );
+  if (first.total_count > SEARCH_RESULT_CAP) {
+    // A single day is the smallest window; if even it is over the cap, keep what page 1 holds.
+    if (fromDay >= toDay) {
+      console.warn(
+        `[WARN] More than ${SEARCH_RESULT_CAP} candidates were created on ${dayString(fromDay)}; results are incomplete`
+      );
+    } else {
+      const mid = Math.floor((fromDay + toDay) / 2);
+      await searchIssuesInWindow(owner, repo, fromDay, mid, token, found);
+      await searchIssuesInWindow(owner, repo, mid + 1, toDay, token, found);
+      return;
+    }
+  }
+  for (const issue of first.items) found.set(issue.number, issue);
+  const pages = Math.min(10, Math.ceil(first.total_count / 100));
+  for (let page = 2; page <= pages; page++) {
+    const next = await searchRequest<{ items: GitHubIssue[] }>(
+      `/search/issues?q=${encodeURIComponent(query)}&per_page=100&page=${page}`,
+      token
+    );
+    for (const issue of next.items) found.set(issue.number, issue);
+    if (next.items.length < 100) break;
+  }
+}
+
+async function findDuplicateCandidates(owner: string, repo: string, token: string): Promise<GitHubIssue[]> {
+  // Listing open issues newest first, then stopping after 20 pages, only ever
+  // reached the newest 2000 open issues and also walked pull requests. Search
+  // finds every open issue whose comments hold a duplicate detection comment,
+  // in 90-day windows so that no window exceeds search's 1000-result cap.
+  const found = new Map<number, GitHubIssue>();
+  const firstDay = Math.floor(Date.UTC(2024, 0, 1) / 86400000);
+  const lastDay = Math.floor(Date.now() / 86400000);
+  for (const [fromDay, toDay] of searchWindows(firstDay, lastDay, SEARCH_WINDOW_DAYS)) {
+    await searchIssuesInWindow(owner, repo, fromDay, toDay, token, found);
+  }
+  return [...found.values()].sort((a, b) => a.created_at.localeCompare(b.created_at));
+}
+
 async function autoCloseDuplicates(): Promise<void> {
   console.log("[DEBUG] Starting auto-close duplicates script");
 
@@ -115,33 +194,9 @@ async function autoCloseDuplicates(): Promise<void> {
     `[DEBUG] Checking for duplicate comments older than: ${threeDaysAgo.toISOString()}`
   );
 
-  console.log("[DEBUG] Fetching open issues created more than 3 days ago...");
-  const allIssues: GitHubIssue[] = [];
-  let page = 1;
-  const perPage = 100;
-  
-  while (true) {
-    const pageIssues: GitHubIssue[] = await githubRequest(
-      `/repos/${owner}/${repo}/issues?state=open&per_page=${perPage}&page=${page}`,
-      token
-    );
-    
-    if (pageIssues.length === 0) break;
-    
-    // Filter for issues created more than 3 days ago
-    const oldEnoughIssues = pageIssues.filter(issue => 
-      new Date(issue.created_at) <= threeDaysAgo
-    );
-    
-    allIssues.push(...oldEnoughIssues);
-    page++;
-    
-    // Safety limit to avoid infinite loops
-    if (page > 20) break;
-  }
-  
-  const issues = allIssues;
-  console.log(`[DEBUG] Found ${issues.length} open issues`);
+  console.log("[DEBUG] Searching open issues that have a duplicate detection comment...");
+  const issues = await findDuplicateCandidates(owner, repo, token);
+  console.log(`[DEBUG] Found ${issues.length} open issues with a duplicate detection comment`);
 
   let processedCount = 0;
   let candidateCount = 0;
@@ -271,7 +326,6 @@ async function autoCloseDuplicates(): Promise<void> {
   );
 }
 
-autoCloseDuplicates().catch(console.error);
-
-// Make it a module
-export {};
+if (import.meta.main) {
+  autoCloseDuplicates().catch(console.error);
+}

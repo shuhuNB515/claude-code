@@ -1,7 +1,9 @@
 name: Claude Issue Triage
 on:
   issues:
-    types: [opened]
+    # edited: an author who edits the issue to add the requested details is answering the
+    # lifecycle label just as a comment does. Triage removes the label, so sweep does not close it.
+    types: [opened, edited]
   issue_comment:
     types: [created]
 
@@ -12,7 +14,13 @@ jobs:
     runs-on: ubuntu-24.04-firewall
     timeout-minutes: 10
     if: >-
-      github.event_name == 'issues' ||
+      (github.event_name == 'issues' &&
+        (github.event.action == 'opened' ||
+          (github.event.action == 'edited' && github.event.sender.type != 'Bot' &&
+            (contains(github.event.issue.labels.*.name, 'needs-repro') ||
+             contains(github.event.issue.labels.*.name, 'needs-info') ||
+             contains(github.event.issue.labels.*.name, 'stale') ||
+             contains(github.event.issue.labels.*.name, 'autoclose'))))) ||
       (github.event_name == 'issue_comment' && !github.event.issue.pull_request && github.event.comment.user.type != 'Bot')
     concurrency:
       group: issue-triage-${{ github.event.issue.number }}
@@ -37,7 +45,7 @@ jobs:
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           allowed_non_write_users: "*"
-          prompt: "/triage-issue REPO: ${{ github.repository }} ISSUE_NUMBER: ${{ github.event.issue.number }} EVENT: ${{ github.event_name }}"
+          prompt: "/triage-issue REPO: ${{ github.repository }} ISSUE_NUMBER: ${{ github.event.issue.number }} EVENT: ${{ github.event.action == 'edited' && 'issues_edited' || github.event_name }}"
           # Authenticate to the Claude API via Workload Identity Federation
           # (the workflow's OIDC token is exchanged for a short-lived access
           # token) instead of a static API key.

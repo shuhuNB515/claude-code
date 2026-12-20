@@ -53,6 +53,16 @@ TASK:
 7. Apply all selected labels:
    `./scripts/edit-issue-labels.sh --add-label "label1" --add-label "label2"`
 
+**If EVENT is "issues_edited" (the author edited the issue):**
+
+4. The author edited the issue, usually to add the details a lifecycle label asks for. Read the edited body and the conversation:
+   - If the issue has `needs-repro` or `needs-info` and the body now provides what was missing (reproduction steps, version, environment, error messages), remove the label:
+     `./scripts/edit-issue-labels.sh --remove-label "needs-repro" --remove-label "needs-info"`
+   - If the issue has `stale` or `autoclose` and the body was updated with new details, remove the label:
+     `./scripts/edit-issue-labels.sh --remove-label "stale" --remove-label "autoclose"`
+   - If the edit does not add the missing information (formatting, typos, title), make no changes.
+   - Do NOT add or remove category labels on edited events, and do NOT apply a lifecycle label that is not already there.
+
 **If EVENT is "issue_comment" (comment on existing issue):**
 
 4. Evaluate lifecycle labels based on the full conversation:

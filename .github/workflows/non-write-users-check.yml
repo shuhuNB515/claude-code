@@ -1,6 +1,11 @@
 name: Non-write Users Check
+# pull_request_target, not pull_request: a pull_request run from a fork gets a
+# read-only GITHUB_TOKEN, so gh pr comment fails with 403 on exactly the PRs this
+# check is for (users without write access). pull_request_target runs in the base
+# repository with the permissions below. This job never checks out or runs code
+# from the PR: it reads the diff through the API and greps it.
 on:
-  pull_request:
+  pull_request_target:
     paths:
       - ".github/**"
 

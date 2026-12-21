@@ -16,8 +16,37 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # Check the base branch's copy of the checker, not the one in the PR.
+      # actions/checkout defaults to the PR merge commit, so without this a PR
+      # can edit the checker (or its exemption tables) and make its own
+      # violations pass.
       - name: Checkout repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Put the PR's .github/ beside the trusted checker
+        if: github.event_name == 'pull_request'
+        env:
+          PR_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/pr-files"
+          mkdir -p "$dest/.github/scripts"
+          git fetch --depth=1 origin "$PR_SHA"
+          if git cat-file -e "$PR_SHA:.github" 2>/dev/null; then
+            git archive "$PR_SHA" .github | tar -x -C "$dest"
+            # The checker itself always comes from the base branch; the PR's
+            # workflows, egress policy and local actions are the ones checked.
+            cp .github/scripts/check_workflow_hardening.py "$dest/.github/scripts/"
+            echo "CHECK_ROOT=$dest" >> "$GITHUB_ENV"
+          else
+            echo "PR has no .github/ directory; nothing to re-check."
+          fi
 
       - name: Check security settings of workflows that call Claude
-        run: python3 .github/scripts/check_workflow_hardening.py
+        run: |
+          if [[ -n "${CHECK_ROOT:-}" ]]; then
+            cd "$CHECK_ROOT"
+          fi
+          python3 .github/scripts/check_workflow_hardening.py

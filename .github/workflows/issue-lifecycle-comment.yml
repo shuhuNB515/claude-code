@@ -9,7 +9,16 @@ permissions:
 
 jobs:
   comment:
+    # Only lifecycle labels applied to an open issue need a countdown comment.
+    # Without this guard, every label on any issue (including closed ones)
+    # spins up a runner and checkout, and can post "will be closed
+    # automatically" on an issue that is already closed. Keep this list in sync
+    # with the `label` values in scripts/issue-lifecycle.ts.
+    if: >-
+      github.event.issue.state == 'open'
+      && contains(fromJSON('["invalid", "needs-repro", "needs-info", "stale", "autoclose"]'), github.event.label.name)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

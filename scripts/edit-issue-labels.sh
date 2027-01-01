@@ -19,15 +19,27 @@ fi
 ADD_LABELS=()
 REMOVE_LABELS=()
 
+# gh reads GH_REPO, not GITHUB_REPOSITORY; bind the repo explicitly so the
+# script works with either variable and does not depend on a git checkout.
+REPO="${GH_REPO:-${GITHUB_REPOSITORY:-}}"
+if [[ -z "$REPO" ]]; then
+  echo "Error: GH_REPO or GITHUB_REPOSITORY must be set to owner/repo" >&2
+  exit 1
+fi
+
 # Parse arguments
 while [[ $# -gt 0 ]]; do
   case $1 in
-    --add-label)
-      ADD_LABELS+=("$2")
-      shift 2
-      ;;
-    --remove-label)
-      REMOVE_LABELS+=("$2")
+    --add-label|--remove-label)
+      if [[ $# -lt 2 || "$2" == --* ]]; then
+        echo "Error: $1 requires a label value" >&2
+        exit 1
+      fi
+      if [[ "$1" == "--add-label" ]]; then
+        ADD_LABELS+=("$2")
+      else
+        REMOVE_LABELS+=("$2")
+      fi
       shift 2
       ;;
     *)
@@ -42,7 +54,7 @@ if [[ ${#ADD_LABELS[@]} -eq 0 && ${#REMOVE_LABELS[@]} -eq 0 ]]; then
 fi
 
 # Fetch valid labels from the repo
-VALID_LABELS=$(gh label list --limit 500 --json name --jq '.[].name')
+VALID_LABELS=$(gh label list --repo "$REPO" --limit 500 --json name --jq '.[].name')
 
 # Filter to only labels that exist in the repo
 FILTERED_ADD=()
@@ -64,7 +76,7 @@ if [[ ${#FILTERED_ADD[@]} -eq 0 && ${#FILTERED_REMOVE[@]} -eq 0 ]]; then
 fi
 
 # Build gh command arguments
-GH_ARGS=("issue" "edit" "$ISSUE")
+GH_ARGS=("issue" "edit" "$ISSUE" "--repo" "$REPO")
 
 for label in "${FILTERED_ADD[@]}"; do
   GH_ARGS+=("--add-label" "$label")

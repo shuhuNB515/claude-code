@@ -203,5 +203,63 @@ class PolicyChecksTest(unittest.TestCase):
         self.assertIn("contains '*'", errors[0])
 
 
+class LocalActionAndYqFallbackTest(unittest.TestCase):
+    def test_local_action_with_claude_args_is_detected(self):
+        action = {"inputs": {"claude_args": {"default": ""}}}
+        with mock.patch.object(check, "load_local_action", return_value=action):
+            step = {"uses": "./local-action"}
+            self.assertTrue(check.runs_claude_code_action(step))
+            self.assertTrue(check.job_calls_claude({"steps": [step]}))
+
+    def test_local_action_with_marker_is_detected(self):
+        action = {"runs": {"env": {"ANTHROPIC_FEDERATION_RULE_ID": "abc"}}}
+        with mock.patch.object(check, "load_local_action", return_value=action):
+            self.assertTrue(check.job_calls_claude({"steps": [{"uses": "./local-action"}]}))
+
+    def test_load_local_action_reads_action_yml(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            action_dir = pathlib.Path(tmp)
+            (action_dir / "action.yml").write_text("inputs:\n  claude_args: {}\n", encoding="utf-8")
+            with mock.patch.object(check, "load_yaml", return_value={"inputs": {"claude_args": {}}}) as loader:
+                self.assertEqual(check.load_local_action(f"./{action_dir.name}"), {"inputs": {"claude_args": {}}})
+                loader.assert_called_once()
+                self.assertEqual(loader.call_args[0][0].name, "action.yml")
+
+    def test_load_yaml_uses_yq_when_pyyaml_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "workflow.yml"
+            path.write_text("name: Test\non: push\n", encoding="utf-8")
+            with mock.patch.dict("sys.modules", {"yaml": None}):
+                parsed = check.load_yaml(path)
+            self.assertEqual(parsed["name"], "Test")
+
+    def test_load_yaml_reports_invalid_yaml(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "workflow.yml"
+            path.write_text("name: [unclosed\n", encoding="utf-8")
+            with mock.patch.dict("sys.modules", {"yaml": None}), self.assertRaises(SystemExit) as caught:
+                check.load_yaml(path)
+            self.assertIn("could not parse it", str(caught.exception))
+
+    def test_check_job_reports_default_mode_in_job(self):
+        job = {
+            "runs-on": "ubuntu-24.04-firewall",
+            "defaultMode": "acceptEdits",
+            "steps": [claude_step("--permission-mode auto")],
+        }
+        errors = check.check_job("test.yml", "claude", job, {})
+        self.assertTrue(any("defaultMode" in e for e in errors))
+
+    def test_exempt_from_firewall_runner_prints_reason(self):
+        key = "test.yml:claude"
+        job = {"runs-on": "ubuntu-latest", "steps": [claude_step("--permission-mode auto")]}
+        with mock.patch.dict(check.EXEMPT_FROM_FIREWALL_RUNNER, {key: "test exemption"}):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                errors = check.check_job("test.yml", "claude", job, {})
+            self.assertEqual(errors, [])
+            self.assertIn("test exemption", buf.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

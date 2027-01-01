@@ -27,8 +27,8 @@ jobs:
       - name: Run each mod's tests
         run: |
           if ! claude plugin test --help 2>/dev/null | grep -q '^Usage: claude plugin test'; then
-            echo "claude $(claude --version) has no 'plugin test' yet; skipping the test step"
-            exit 0
+            echo "::error::claude $(claude --version) has no usable 'plugin test' command; refusing to pass with zero tests run" >&2
+            exit 1
           fi
           status=0
           for mod in mods/*/; do

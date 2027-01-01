@@ -55,16 +55,32 @@ for dup in "${DUPLICATES[@]}"; do
   fi
 done
 
-# Validate that base issue exists
+# GitHub's issues API also answers for pull requests, so `gh issue view` alone
+# accepts PR numbers. Reject PRs for both the base and the duplicate numbers:
+# the dedupe workflow is for issues, and the comment links to /issues/<n>.
+is_pull_request() {
+  local number="$1"
+  [[ "$(gh api "repos/$REPO/issues/$number" --jq '.pull_request != null')" == "true" ]]
+}
+
+# Validate that base issue exists and is not a PR
 if ! gh issue view "$BASE_ISSUE" --repo "$REPO" &>/dev/null; then
   echo "Error: issue #$BASE_ISSUE does not exist in $REPO" >&2
   exit 1
 fi
+if is_pull_request "$BASE_ISSUE"; then
+  echo "Error: #$BASE_ISSUE is a pull request, not an issue" >&2
+  exit 1
+fi
 
-# Validate that all duplicate issues exist
+# Validate that all duplicate issues exist and are not PRs
 for dup in "${DUPLICATES[@]}"; do
   if ! gh issue view "$dup" --repo "$REPO" &>/dev/null; then
     echo "Error: issue #$dup does not exist in $REPO" >&2
+    exit 1
+  fi
+  if is_pull_request "$dup"; then
+    echo "Error: duplicate #$dup is a pull request, not an issue" >&2
     exit 1
   fi
 done

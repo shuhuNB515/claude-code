@@ -14,6 +14,10 @@ concurrency:
 jobs:
   sweep:
     runs-on: ubuntu-latest
+    # The sweep sleeps 1s per stale issue and makes 2 API calls per issue for
+    # up to 5 lifecycle labels; without an explicit bound a scheduled run can
+    # occupy a runner for hours if GitHub's API is slow.
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

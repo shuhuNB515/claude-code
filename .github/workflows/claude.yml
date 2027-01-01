@@ -17,6 +17,11 @@ jobs:
       (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
       (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
       (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
+    # Sequential @claude mentions on the same conversation would otherwise run
+    # concurrently; queue them instead of cancelling an in-flight turn.
+    concurrency:
+      group: claude-mention-${{ github.event.issue.number || github.event.pull_request.number || github.event.comment.id || github.event.review.id }}
+      cancel-in-progress: false
     # This job calls Claude, so it runs on GitHub's egress-firewall runner, which
     # filters the job's outbound network traffic (allow list: .github/egress-firewall.yaml).
     runs-on: ubuntu-24.04-firewall

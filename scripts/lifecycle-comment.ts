@@ -13,8 +13,11 @@ const issueNumber = process.env.ISSUE_NUMBER;
 
 if (!DRY_RUN && !token) throw new Error("GITHUB_TOKEN required");
 if (!repo) throw new Error("GITHUB_REPOSITORY required");
+if (!/^[^/\s]+\/[^/\s]+$/.test(repo)) throw new Error(`GITHUB_REPOSITORY must be owner/repo, got: ${repo}`);
 if (!label) throw new Error("LABEL required");
 if (!issueNumber) throw new Error("ISSUE_NUMBER required");
+// ISSUE_NUMBER becomes part of the GitHub API URL, so allow digits only.
+if (!/^[0-9]+$/.test(issueNumber)) throw new Error(`ISSUE_NUMBER must be numeric, got: ${issueNumber}`);
 
 const entry = lifecycle.find((l) => l.label === label);
 if (!entry) {

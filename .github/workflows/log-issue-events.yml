@@ -10,31 +10,45 @@ jobs:
     permissions:
       issues: read
     steps:
-      - name: Log issue creation to Statsig
+      - name: Log issue event to Statsig
         env:
           STATSIG_API_KEY: ${{ secrets.STATSIG_API_KEY }}
+          EVENT_ACTION: ${{ github.event.action }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           REPO: ${{ github.repository }}
           ISSUE_TITLE: ${{ github.event.issue.title }}
           AUTHOR: ${{ github.event.issue.user.login }}
           CREATED_AT: ${{ github.event.issue.created_at }}
+          CLOSED_AT: ${{ github.event.issue.closed_at }}
         run: |
-          # All values are now safely passed via environment variables
-          # No direct templating in the shell script to prevent injection attacks
-          
-          curl -X POST "https://events.statsigapi.net/v1/log_event" \
-            -H "Content-Type: application/json" \
-            -H "statsig-api-key: $STATSIG_API_KEY" \
-            -d '{
-              "events": [{
-                "eventName": "github_issue_created",
-                "metadata": {
-                  "issue_number": "'"$ISSUE_NUMBER"'",
-                  "repository": "'"$REPO"'",
-                  "title": "'"$(echo "$ISSUE_TITLE" | sed "s/\"/\\\\\"/g")"'",
-                  "author": "'"$AUTHOR"'",
-                  "created_at": "'"$CREATED_AT"'"
-                },
-                "time": '"$(date +%s)000"'
+          # Build the JSON with jq --arg so quotes, backslashes, control
+          # characters and newlines in an issue title cannot break the payload.
+          # The workflow subscribes to both `opened` and `closed`, so emit a
+          # distinct event name for each action.
+          case "$EVENT_ACTION" in
+            opened) event_name=github_issue_created ;;
+            closed) event_name=github_issue_closed ;;
+            *) echo "::error::unexpected issues action: $EVENT_ACTION" >&2; exit 1 ;;
+          esac
+
+          jq -n \
+            --arg eventName "$event_name" \
+            --arg issue_number "$ISSUE_NUMBER" \
+            --arg repository "$REPO" \
+            --arg title "$ISSUE_TITLE" \
+            --arg author "$AUTHOR" \
+            --arg created_at "$CREATED_AT" \
+            --arg closed_at "$CLOSED_AT" \
+            --argjson time "$(date +%s)000" \
+            '{
+              events: [{
+                eventName: $eventName,
+                metadata: ({issue_number: $issue_number, repository: $repository, title: $title, author: $author, created_at: $created_at}
+                  + (if $eventName == "github_issue_closed" then {closed_at: $closed_at} else {} end)),
+                time: $time
               }]
-            }'
+            }' \
+          | curl -X POST "https://events.statsigapi.net/v1/log_event" \
+              -H "Content-Type: application/json" \
+              -H "statsig-api-key: $STATSIG_API_KEY" \
+              --data-binary @-

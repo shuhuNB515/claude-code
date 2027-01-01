@@ -35,7 +35,13 @@ async function githubRequest<T>(
   });
 
   if (!response.ok) {
-    if (response.status === 404) return {} as T;
+    // A missing label on DELETE and a vanished issue on GET are benign — the
+    // caller treats an empty result as "nothing to do". On write methods,
+    // though, 404 means the comment/label/close never happened; returning {}
+    // would falsely report success and keep counting toward the run limit.
+    if (response.status === 404 && (method === "GET" || method === "DELETE")) {
+      return {} as T;
+    }
     const text = await response.text();
     throw new Error(`GitHub API ${response.status}: ${text}`);
   }

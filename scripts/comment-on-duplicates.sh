@@ -8,7 +8,14 @@
 
 set -euo pipefail
 
-REPO="anthropics/claude-code"
+# Derive the repository from the workflow event, falling back to upstream for
+# local/manual runs. Hardcoding anthropics/claude-code here would make a fork's
+# dedupe run post comments to upstream (or fail with 404) using the fork's token.
+REPO="${GITHUB_REPOSITORY:-anthropics/claude-code}"
+if [[ "$REPO" == */*/* || "$REPO" != */* ]]; then
+  echo "Error: GITHUB_REPOSITORY must be owner/repo, got: $REPO" >&2
+  exit 1
+fi
 
 # Read from event payload so the issue number is bound to the triggering event.
 # Falls back to workflow_dispatch inputs for manual runs.
